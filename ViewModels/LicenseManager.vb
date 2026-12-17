@@ -26,10 +26,14 @@ Public Module LicenseManager
         WrongProduct        ' License is for a different product
         ProductNotLicensed  ' Floating: Activation Code is valid, but no tranche is loaded for this product yet
         AmbiguousCustomer   ' Floating: Activation Code matched tranches for more than one customer
+        LicenseDeactivated  ' This exact .lic file was deactivated on this machine -- needs a newly generated one
     End Enum
 
     Private Const LicfilePwd As String = "Kbe@Adr"
     Public Const AppProduct As String = "Bulk PDF publish"
+    Public Const DeactivatedLicenseMessage As String =
+        "This license file was deactivated on this computer and can't be used again." & vbLf &
+        "Please contact Adroitec for a newly generated license file."
     ' Scoped by ToolName -- these paths used to be the literal, identical string across
     ' every Adroitec tool ("...\MyTool\..."), so activating one tool with a License Key
     ' would overwrite the same registry value another tool reads back, making it look
@@ -98,6 +102,8 @@ Public Module LicenseManager
         Catch
             Return LicenseError.CryptoError
         End Try
+
+        If IsLicenseUsed(DeactivatedMarker(data)) Then Return LicenseError.LicenseDeactivated
 
         Try
             ' Must be activated
@@ -174,6 +180,7 @@ Public Module LicenseManager
 
         Try
             Dim data = ReadLicense(DecryptFile(fullPath))
+            If IsLicenseUsed(DeactivatedMarker(data)) Then Return False
 
             ' Floating licenses are pre-activated by the server
             If data.ContainsKey("LicenseType") AndAlso data("LicenseType") = "Floating" Then
@@ -234,6 +241,9 @@ Public Module LicenseManager
                     FloatingRelease()
                 End If
 
+                ' Deactivating retires this exact file on this machine for good -- getting
+                ' back in takes a newly generated one (the portal's Reissue, new IssueId).
+                MarkLicenseUsed(DeactivatedMarker(data))
                 data("Activated") = "False"
                 EncryptToFile(SerializeLicense(data), fullPath)
                 didSomething = True
@@ -1104,6 +1114,31 @@ Public Module LicenseManager
             k.SetValue(id, DateTime.Now.ToString("s"))
         End Using
     End Sub
+
+    ''' <summary>
+    ''' Identifies one specific issued .lic file: a hash of every field except the ones
+    ''' this tool rewrites itself (Activated/Transferred), so the same file still matches
+    ''' after deactivation flips its flag. A reissued file carries a new IssueId from the
+    ''' portal, so it hashes differently and isn't caught by this.
+    ''' </summary>
+    Private Function DeactivatedMarker(data As Dictionary(Of String, String)) As String
+        Dim body = String.Join(vbLf, data.
+            Where(Function(kv) kv.Key <> "Activated" AndAlso kv.Key <> "Transferred").
+            OrderBy(Function(kv) kv.Key, StringComparer.Ordinal).
+            Select(Function(kv) kv.Key & ":" & kv.Value))
+        Using sha = SHA256.Create()
+            Return "DEACTIVATED_LIC_" & BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(body))).Replace("-", "")
+        End Using
+    End Function
+
+    ''' <summary>True if the current license file is one that was deactivated on this machine.</summary>
+    Public Function IsDeactivatedLicenseFile() As Boolean
+        Try
+            Return IsLicenseUsed(DeactivatedMarker(ReadLicense(DecryptFile(GetLicensePath()))))
+        Catch
+            Return False
+        End Try
+    End Function
 
     ' =====================================================
     ' CRYPTO

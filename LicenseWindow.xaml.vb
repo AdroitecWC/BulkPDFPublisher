@@ -99,6 +99,11 @@ Namespace CreoPublisherApp
                 Directory.CreateDirectory(Path.GetDirectoryName(targetPath))
                 File.Copy(selectedFile, targetPath, True)
 
+                If LicenseManager.IsDeactivatedLicenseFile() Then
+                    MessageBox.Show(LicenseManager.DeactivatedLicenseMessage, "License Deactivated", MessageBoxButton.OK, MessageBoxImage.Error)
+                    Return
+                End If
+
                 ' Activate (validates the machine code match and flips Activated:True —
                 ' node-locked files arrive from the web portal with Activated:False).
                 ' Floating licenses are already pre-activated by the server.
